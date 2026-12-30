@@ -1,0 +1,25 @@
+﻿FUNCTION "FC_ASRS_Remove" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      Idx : Int;
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+   END_VAR
+
+
+BEGIN
+	
+	IF #Idx < 0 OR #Idx >= "DB_ASRS".Sts.Queue_Count THEN
+	    RETURN;
+	END_IF;
+	FOR #i := #Idx TO "DB_ASRS".Sts.Queue_Count - 2 DO
+	    "DB_ASRS".Queue[#i] := "DB_ASRS".Queue[#i + 1];
+	END_FOR;
+	"DB_ASRS".Sts.Queue_Count := "DB_ASRS".Sts.Queue_Count - 1;
+	"DB_ASRS".Queue["DB_ASRS".Sts.Queue_Count].Kind := 0;
+	
+END_FUNCTION
+

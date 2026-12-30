@@ -1,0 +1,36 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Alarms"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Alarms : Chot loi, xac nhan, xuat Alarms_Word cho HMI
+// =====================================================================
+   VAR 
+      LastWord : Word;   // gia tri Alarms_Word chu ky truoc
+   END_VAR
+
+   VAR_TEMP 
+      level : Word;
+   END_VAR
+
+
+BEGIN
+	
+	// Loi dang muc (ton tai khi dieu kien con)
+	#level := WORD#16#0;
+	#level.%X5 := "DB_ASRS".Sts.Full;
+	#level.%X6 := "DB_ASRS".Sts.EStop;
+	
+	"DB_ASRS".Alm_Latch := "DB_ASRS".Alm_Latch OR "DB_ASRS".Alm_Set OR #level;
+	"DB_ASRS".Alm_Set := WORD#16#0;
+	
+	IF "DB_ASRS".Cmd.Ack THEN
+	    "DB_ASRS".Alm_Latch := #level;
+	END_IF;
+	"DB_ASRS".Cmd.Ack := FALSE;
+	"DB_ASRS".Cmd.Abort_Job := FALSE;
+	
+	"DB_SCADA".Alarms_Word := "DB_ASRS".Alm_Latch;
+	#LastWord := "DB_ASRS".Alm_Latch;
+	
+END_FUNCTION_BLOCK
+

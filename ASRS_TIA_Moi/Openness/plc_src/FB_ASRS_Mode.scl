@@ -1,0 +1,50 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Mode"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Mode : Start/Stop, Auto/Manual, E-Stop, den canh bao
+// =====================================================================
+   VAR 
+      Blink_St : Bool;   // trang thai nhap nhay (de FB co bien tinh)
+   END_VAR
+
+   VAR_TEMP 
+      blink : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	// E-Stop Factory IO: tiep diem thuong dong (TRUE khi KHONG nhan)
+	IF "DB_ASRS".Cfg.EStop_NC THEN
+	    "DB_ASRS".Sts.EStop := NOT "Emergency_Stop";
+	ELSE
+	    "DB_ASRS".Sts.EStop := "Emergency_Stop";
+	END_IF;
+	
+	// Che do: HMI (Mode_Auto_Manual = TRUE -> AUTO) hoac cong tac I1.7
+	IF "DB_ASRS".Cfg.Use_Selector THEN
+	    "DB_ASRS".Sts.Auto := "Selector_State_1";
+	ELSE
+	    "DB_ASRS".Sts.Auto := "DB_SCADA".Mode_Auto_Manual;
+	END_IF;
+	
+	// Chot chay he thong
+	IF "DB_SCADA".HMI_START AND NOT "DB_ASRS".Sts.EStop THEN
+	    "DB_ASRS".Sts.Running := TRUE;
+	END_IF;
+	IF "DB_SCADA".HMI_STOP OR "DB_ASRS".Sts.EStop THEN
+	    "DB_ASRS".Sts.Running := FALSE;
+	END_IF;
+	
+	// Den canh bao: sang lien tuc = dang chay binh thuong, nhap nhay = co loi
+	#blink := (TIME_TO_DINT("DB_ASRS".Sts.Now) MOD 1000) < 500;
+	#Blink_St := #blink;
+	IF "DB_ASRS".Alm_Latch <> WORD#16#0 THEN
+	    "Warning_Light" := #blink;
+	ELSE
+	    "Warning_Light" := "DB_ASRS".Sts.Running;
+	END_IF;
+	
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,37 @@
+﻿FUNCTION "FC_ASRS_CellXY" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  So o (1..108) -> vi tri Factory IO (1..54), ben ke, cot, tang
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      Cell : Int;   // 1..54 ke trai, 55..108 ke phai
+   END_VAR
+
+   VAR_OUTPUT 
+      FioPos : Int;   // Target Position Factory IO 1..54
+      Side : Int;   // 0 = trai, 1 = phai
+      Col : Int;   // 1..9
+      Lvl : Int;   // 1..6
+   END_VAR
+
+
+BEGIN
+	
+	IF #Cell > 54 THEN
+	    #Side := 1;
+	    #FioPos := #Cell - 54;
+	ELSE
+	    #Side := 0;
+	    #FioPos := #Cell;
+	END_IF;
+	IF #FioPos < 1 THEN
+	    #FioPos := 1;
+	ELSIF #FioPos > 54 THEN
+	    #FioPos := 54;
+	END_IF;
+	#Col := (#FioPos - 1) MOD 9 + 1;
+	#Lvl := (#FioPos - 1) / 9 + 1;
+	
+END_FUNCTION
+

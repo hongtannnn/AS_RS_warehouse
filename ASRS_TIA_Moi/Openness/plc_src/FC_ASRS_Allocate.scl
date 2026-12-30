@@ -1,0 +1,129 @@
+﻿FUNCTION "FC_ASRS_Allocate" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  CHON O theo chien luoc
+//   Kind = 1 (NHAP): chon o trong theo Strategy_Sel
+//      1 = Ngau nhien, 2 = O trong gan I/O nhat, 3 = Phan vung ABC
+//   Kind = 2 (XUAT): o co hang dung loai, gan I/O nhat (moi chien luoc)
+//   Cell = 0 neu khong tim duoc
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      Kind : Int;
+      Cls : Int;
+   END_VAR
+
+   VAR_OUTPUT 
+      Cell : Int;
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+      n : Int;
+      k : Int;
+      best : Int;
+      bestCost : Real;
+      c : Real;
+      z : Bool;
+      r : Real;
+   END_VAR
+
+
+BEGIN
+	
+	#Cell := 0;
+	#best := 0;
+	#bestCost := 1.0E9;
+	
+	// ----- XUAT: o co hang cung loai, gan nhat -----
+	IF #Kind = 2 THEN
+	    FOR #i := 1 TO 108 DO
+	        IF "DB_ASRS".Cells[#i].State = 1 AND "DB_ASRS".Cells[#i].Cls = #Cls THEN
+	            "FC_ASRS_Cost"(Cell := #i,
+	                           Cost => #c,
+	                           ZoneA => #z);
+	            IF #c < #bestCost THEN
+	                #bestCost := #c;
+	                #best := #i;
+	            END_IF;
+	        END_IF;
+	    END_FOR;
+	    #Cell := #best;
+	    RETURN;
+	END_IF;
+	
+	// ----- NHAP -----
+	CASE "DB_ASRS".Strategy_Sel OF
+	    1:  // Ngau nhien trong cac o trong
+	        #n := 0;
+	        FOR #i := 1 TO 108 DO
+	            IF "DB_ASRS".Cells[#i].State = 0 THEN
+	                #n := #n + 1;
+	            END_IF;
+	        END_FOR;
+	        IF #n > 0 THEN
+	            "FC_ASRS_Rnd"(R => #r);
+	            #k := REAL_TO_INT(#r * INT_TO_REAL(#n) - 0.5) + 1;
+	            IF #k < 1 THEN
+	                #k := 1;
+	            END_IF;
+	            IF #k > #n THEN
+	                #k := #n;
+	            END_IF;
+	            FOR #i := 1 TO 108 DO
+	                IF "DB_ASRS".Cells[#i].State = 0 THEN
+	                    #k := #k - 1;
+	                    IF #k = 0 THEN
+	                        #best := #i;
+	                        EXIT;
+	                    END_IF;
+	                END_IF;
+	            END_FOR;
+	        END_IF;
+	        
+	    3:  // Phan vung ABC: hang A -> vung A (gan I/O), hang C -> ngoai vung A
+	        FOR #i := 1 TO 108 DO
+	            IF "DB_ASRS".Cells[#i].State = 0 THEN
+	                "FC_ASRS_Cost"(Cell := #i,
+	                               Cost => #c,
+	                               ZoneA => #z);
+	                IF ((#Cls = 1) AND #z) OR ((#Cls <> 1) AND NOT #z) THEN
+	                    IF #c < #bestCost THEN
+	                        #bestCost := #c;
+	                        #best := #i;
+	                    END_IF;
+	                END_IF;
+	            END_IF;
+	        END_FOR;
+	        // Het cho trong vung cua minh -> tran sang vung kia (o gan nhat)
+	        IF #best = 0 THEN
+	            FOR #i := 1 TO 108 DO
+	                IF "DB_ASRS".Cells[#i].State = 0 THEN
+	                    "FC_ASRS_Cost"(Cell := #i,
+	                                   Cost => #c,
+	                                   ZoneA => #z);
+	                    IF #c < #bestCost THEN
+	                        #bestCost := #c;
+	                        #best := #i;
+	                    END_IF;
+	                END_IF;
+	            END_FOR;
+	        END_IF;
+	        
+	    ELSE  // 2: O trong gan I/O nhat
+	        FOR #i := 1 TO 108 DO
+	            IF "DB_ASRS".Cells[#i].State = 0 THEN
+	                "FC_ASRS_Cost"(Cell := #i,
+	                               Cost => #c,
+	                               ZoneA => #z);
+	                IF #c < #bestCost THEN
+	                    #bestCost := #c;
+	                    #best := #i;
+	                END_IF;
+	            END_IF;
+	        END_FOR;
+	END_CASE;
+	#Cell := #best;
+	
+END_FUNCTION
+

@@ -1,0 +1,27 @@
+﻿FUNCTION "FC_ASRS_Push" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  Hang doi lenh: them vao cuoi / xoa tai vi tri
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      Ord : "UDT_ASRS_Order";
+   END_VAR
+
+   VAR_OUTPUT 
+      Ok : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	IF "DB_ASRS".Sts.Queue_Count >= 20 OR "DB_ASRS".Sts.Queue_Count < 0 THEN
+	    #Ok := FALSE;
+	    RETURN;
+	END_IF;
+	"DB_ASRS".Queue["DB_ASRS".Sts.Queue_Count] := #Ord;
+	"DB_ASRS".Sts.Queue_Count := "DB_ASRS".Sts.Queue_Count + 1;
+	#Ok := TRUE;
+	
+END_FUNCTION
+

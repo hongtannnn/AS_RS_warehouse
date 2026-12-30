@@ -1,0 +1,184 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Orders"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Orders : Lenh tu HMI, lenh tay, kich ban XUAT, chuoi trang thai
+// =====================================================================
+   VAR 
+      LastExport : Time;
+      ResetPrev : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      now : Time;
+      ok : Bool;
+      r : Real;
+      cls : Int;
+      idx : Int;
+      st : Int;
+      i : Int;
+      nIn : Int;
+      nOut : Int;
+      ord : "UDT_ASRS_Order";
+      s1 : String[12];
+      s2 : String[12];
+      s3 : String[12];
+      clearAll : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	#now := "DB_ASRS".Sts.Now;
+	
+	// ---- Xoa ban do kho: khi Factory IO reset (HMI_RESET) hoac lenh Clear_Stock ----
+	#clearAll := "DB_SCADA".HMI_RESET AND NOT #ResetPrev;
+	#ResetPrev := "DB_SCADA".HMI_RESET;
+	IF "DB_ASRS".Cmd.Clear_Stock THEN
+	    "DB_ASRS".Cmd.Clear_Stock := FALSE;
+	    IF "DB_ASRS".Sts.Crane_State = 0 THEN
+	        #clearAll := TRUE;
+	    END_IF;
+	END_IF;
+	IF #clearAll THEN
+	    FOR #i := 1 TO 108 DO
+	        "DB_ASRS".Cells[#i].State := 0;
+	        "DB_ASRS".Cells[#i].Cls := 0;
+	        "DB_ASRS".Cells[#i].SKU := 0;
+	    END_FOR;
+	    FOR #i := 0 TO 19 DO
+	        "DB_ASRS".Queue[#i].Kind := 0;
+	    END_FOR;
+	    "DB_ASRS".Sts.Queue_Count := 0;
+	    "DB_ASRS".Sts.Infeed_Pending := FALSE;
+	    "DB_ASRS".Scn.Imports_Created := 0;
+	    "DB_ASRS".Scn.Exports_Created := 0;
+	END_IF;
+	
+	// ---- Nut tao don XUAT tren HMI ----
+	IF "DB_ASRS".Cmd.Export_Fast THEN
+	    "DB_ASRS".Cmd.Export_Fast := FALSE;
+	    "FC_ASRS_NewExport"(Cls := 1,
+	                        Manual := TRUE,
+	                        Ok => #ok);
+	    IF NOT #ok THEN
+	        "DB_ASRS".Alm_Set.%X4 := TRUE;   // khong co hang A hoac hang doi day
+	    END_IF;
+	END_IF;
+	IF "DB_ASRS".Cmd.Export_Slow THEN
+	    "DB_ASRS".Cmd.Export_Slow := FALSE;
+	    "FC_ASRS_NewExport"(Cls := 2,
+	                        Manual := TRUE,
+	                        Ok => #ok);
+	    IF NOT #ok THEN
+	        "DB_ASRS".Alm_Set.%X4 := TRUE;
+	    END_IF;
+	END_IF;
+	
+	// ---- Lenh tay: chon ke + so o + Thuc thi ----
+	//  O co hang -> lenh XUAT o do; o trong + co hang o tram nhap -> lenh NHAP vao o do
+	//  Manual_Rack_Select: FALSE = Ke trai, TRUE = Ke phai
+	IF "DB_SCADA".Manual_Store_Cmd THEN
+	    "DB_SCADA".Manual_Store_Cmd := FALSE;
+	    #idx := "DB_SCADA".Manual_Cell_Index;
+	    IF #idx < 1 OR #idx > 54 THEN
+	        "DB_ASRS".Alm_Set.%X4 := TRUE;
+	    ELSE
+	        IF "DB_SCADA".Manual_Rack_Select THEN
+	            #idx := #idx + 54;
+	        END_IF;
+	        #st := "DB_ASRS".Cells[#idx].State;
+	        IF #st = 1 THEN
+	            #ord.Kind := 2;
+	            #ord.Cls := "DB_ASRS".Cells[#idx].Cls;
+	            #ord.SKU := "DB_ASRS".Cells[#idx].SKU;
+	            #ord.Cell := #idx;
+	            #ord.Manual := TRUE;
+	            #ord.T_Create := #now;
+	            #ord.T_Start := #now;
+	            "FC_ASRS_Push"(Ord := #ord,
+	                           Ok => #ok);
+	            IF #ok THEN
+	                "DB_ASRS".Cells[#idx].State := 4;
+	            ELSE
+	                "DB_ASRS".Alm_Set.%X4 := TRUE;
+	            END_IF;
+	        ELSIF #st = 0 AND "DB_ASRS".Sts.Infeed_Present AND NOT "DB_ASRS".Sts.Infeed_Pending THEN
+	            #ord.Kind := 1;
+	            IF "DB_ASRS".Sts.Infeed_Code <> 0 AND "DB_ASRS".Sts.Infeed_Code = "DB_ASRS".Cfg.Code_Fast THEN
+	                #ord.Cls := 1;
+	            ELSE
+	                #ord.Cls := 2;
+	            END_IF;
+	            #ord.SKU := "DB_ASRS".Sts.Infeed_Code;
+	            #ord.Cell := #idx;
+	            #ord.Manual := TRUE;
+	            #ord.T_Create := #now;
+	            #ord.T_Start := #now;
+	            "FC_ASRS_Push"(Ord := #ord,
+	                           Ok => #ok);
+	            IF #ok THEN
+	                "DB_ASRS".Cells[#idx].State := 3;
+	                "DB_ASRS".Sts.Infeed_Pending := TRUE;
+	            ELSE
+	                "DB_ASRS".Alm_Set.%X4 := TRUE;
+	            END_IF;
+	        ELSE
+	            // o dang dat cho / loi, hoac o trong nhung khong co hang de nhap
+	            "DB_ASRS".Alm_Set.%X4 := TRUE;
+	        END_IF;
+	    END_IF;
+	END_IF;
+	
+	// ---- Kich ban thu nghiem: tu sinh lenh XUAT theo chu ky ----
+	IF "DB_ASRS".Scn.Enable AND "DB_ASRS".Sts.Auto AND "DB_ASRS".Sts.Running THEN
+	    IF "DB_ASRS".Scn.Imports_Created >= "DB_ASRS".Scn.Export_Start_After
+	        AND "DB_ASRS".Scn.Exports_Created < "DB_ASRS".Scn.Export_Target
+	        AND (#now - #LastExport >= "DB_ASRS".Scn.Export_Period) THEN
+	        #LastExport := #now;
+	        "FC_ASRS_Rnd"(R => #r);
+	        IF #r * 100.0 < INT_TO_REAL("DB_ASRS".Scn.Pct_Fast) THEN
+	            #cls := 1;
+	        ELSE
+	            #cls := 2;
+	        END_IF;
+	        "FC_ASRS_NewExport"(Cls := #cls,
+	                            Manual := FALSE,
+	                            Ok => #ok);
+	        IF NOT #ok THEN   // het loai nay -> thu loai con lai
+	            "FC_ASRS_NewExport"(Cls := 3 - #cls,
+	                                Manual := FALSE,
+	                                Ok => #ok);
+	        END_IF;
+	        IF #ok THEN
+	            "DB_ASRS".Scn.Exports_Created := "DB_ASRS".Scn.Exports_Created + 1;
+	        END_IF;
+	    END_IF;
+	ELSE
+	    #LastExport := #now;
+	END_IF;
+	
+	// ---- Chuoi trang thai hang doi cho HMI: "Cho 3 | Nhap 1 | Xuat 2" ----
+	#nIn := 0;
+	#nOut := 0;
+	FOR #i := 0 TO 19 DO
+	    IF #i < "DB_ASRS".Sts.Queue_Count THEN
+	        IF "DB_ASRS".Queue[#i].Kind = 1 THEN
+	            #nIn := #nIn + 1;
+	        ELSIF "DB_ASRS".Queue[#i].Kind = 2 THEN
+	            #nOut := #nOut + 1;
+	        END_IF;
+	    END_IF;
+	END_FOR;
+	"FC_ASRS_IntStr"(N := INT_TO_DINT("DB_ASRS".Sts.Queue_Count),
+	                 S => #s1);
+	"FC_ASRS_IntStr"(N := INT_TO_DINT(#nIn),
+	                 S => #s2);
+	"FC_ASRS_IntStr"(N := INT_TO_DINT(#nOut),
+	                 S => #s3);
+	"DB_SCADA".Queue_Status := CONCAT(IN1 := CONCAT(IN1 := CONCAT(IN1 := 'Cho ', IN2 := #s1),
+	                                                                                  IN2 := CONCAT(IN1 := ' | Nhap ', IN2 := #s2)),
+	                                  IN2 := CONCAT(IN1 := ' | Xuat ', IN2 := #s3));
+	
+END_FUNCTION_BLOCK
+

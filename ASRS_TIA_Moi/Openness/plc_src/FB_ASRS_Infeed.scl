@@ -1,0 +1,146 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Infeed"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Infeed : Emitter, bang tai vao, doc Vision, tao lenh NHAP
+// =====================================================================
+   VAR 
+      CodeFifo : Array[0..3] of DInt;
+      FifoN : Int;
+      VisPrev : DInt;
+      S0Prev : Bool;
+      S0Since : Time;
+      EmitOn : Bool;
+      EmitStart : Time;
+      Waiting : Bool;
+      WaitStart : Time;
+      ResetPrev : Bool;
+      Armed : Bool := TRUE;   // S0 da trong it nhat 1 lan tu lenh nhap truoc
+   END_VAR
+
+   VAR_TEMP 
+      now : Time;
+      vis : DInt;
+      s0 : Bool;
+      allow : Bool;
+      run : Bool;
+      i : Int;
+      ord : "UDT_ASRS_Order";
+      ok : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	#now := "DB_ASRS".Sts.Now;
+	#vis := "Vision_Sensor";
+	#s0 := "Diffuse_Sensor_0";
+	#run := "DB_ASRS".Sts.Running AND NOT "DB_ASRS".Sts.EStop;
+	"DB_ASRS".Sts.Infeed_Present := #s0;
+	
+	// Factory IO reset (HMI_RESET) -> xoa trang thai bang tai vao
+	IF "DB_SCADA".HMI_RESET AND NOT #ResetPrev THEN
+	    #FifoN := 0;
+	    #EmitOn := FALSE;
+	    #Waiting := FALSE;
+	    "DB_ASRS".Sts.Infeed_Pending := FALSE;
+	    "DB_ASRS".Sts.Infeed_Code := 0;
+	    #Armed := TRUE;
+	END_IF;
+	#ResetPrev := "DB_SCADA".HMI_RESET;
+	
+	// Chi cho tao lenh NHAP moi sau khi S0 da trong (tranh lenh trung
+	// khi S0 con thay kien hang tren ban nang crane)
+	IF NOT #s0 THEN
+	    #Armed := TRUE;
+	END_IF;
+	
+	// ---- Vision thay kien hang moi -> luu ma vao FIFO ----
+	IF #vis <> 0 AND #VisPrev = 0 THEN
+	    IF #FifoN < 4 THEN
+	        #CodeFifo[#FifoN] := #vis;
+	        #FifoN := #FifoN + 1;
+	    END_IF;
+	    #Waiting := FALSE;
+	END_IF;
+	#VisPrev := #vis;
+	
+	// ---- Emitter: phat 1 kien moi khi tram nhap trong va con o trong ----
+	#allow := #run
+	AND NOT #s0
+	AND #FifoN = 0
+	AND NOT "DB_ASRS".Sts.Infeed_Pending
+	AND "DB_ASRS".KPI.Free_Cells > 0
+	AND (NOT "DB_ASRS".Scn.Enable OR ("DB_ASRS".Scn.Imports_Created < "DB_ASRS".Scn.Import_Target));
+	
+	IF #EmitOn THEN
+	    IF #now - #EmitStart >= "DB_ASRS".Cfg.T_Emit THEN
+	        #EmitOn := FALSE;
+	        #Waiting := TRUE;
+	        #WaitStart := #now;
+	    END_IF;
+	ELSIF #Waiting THEN
+	    IF #now - #WaitStart >= "DB_ASRS".Cfg.T_EmitWait THEN
+	        #Waiting := FALSE;      // khong thay hang -> cho phep phat lai
+	    END_IF;
+	ELSIF #allow THEN
+	    #EmitOn := TRUE;
+	    #EmitStart := #now;
+	END_IF;
+	"Emitter" := #EmitOn AND #run;
+	
+	// ---- Bang tai vao ----
+	IF #s0 AND NOT #S0Prev THEN
+	    #S0Since := #now;
+	    // Kien hang toi tram -> lay ma tu FIFO
+	    IF #FifoN > 0 THEN
+	        "DB_ASRS".Sts.Infeed_Code := #CodeFifo[0];
+	        FOR #i := 0 TO 2 DO
+	            #CodeFifo[#i] := #CodeFifo[#i + 1];
+	        END_FOR;
+	        #FifoN := #FifoN - 1;
+	        "DB_ASRS".Sts.Invalid_Code := FALSE;
+	    ELSE
+	        "DB_ASRS".Sts.Infeed_Code := 0;
+	        "DB_ASRS".Sts.Invalid_Code := TRUE;
+	        "DB_ASRS".Alm_Set.%X7 := TRUE;     // ma hang khong hop le
+	    END_IF;
+	END_IF;
+	#S0Prev := #s0;
+	
+	"Roller_Conveyor_0" := #run;   // Roller Conveyor 0
+	"Loading_Conveyor_0" := #run AND NOT (#s0 AND (#now - #S0Since >= "DB_ASRS".Cfg.T_InStop));   // Loading Conveyor 0
+	
+	// ---- Che do AUTO: tu tao lenh NHAP cho kien hang dang o tram ----
+	IF "DB_ASRS".Sts.Auto AND #run AND #s0 AND #Armed AND NOT "DB_ASRS".Sts.Infeed_Pending THEN
+	    // Tu hoc ma hang xuat nhanh (ma dau tien gap)
+	    IF "DB_ASRS".Cfg.Code_Fast = 0 AND "DB_ASRS".Sts.Infeed_Code <> 0 THEN
+	        "DB_ASRS".Cfg.Code_Fast := "DB_ASRS".Sts.Infeed_Code;
+	    END_IF;
+	    #ord.Kind := 1;
+	    IF "DB_ASRS".Sts.Infeed_Code <> 0 AND "DB_ASRS".Sts.Infeed_Code = "DB_ASRS".Cfg.Code_Fast THEN
+	        #ord.Cls := 1;
+	    ELSE
+	        #ord.Cls := 2;
+	    END_IF;
+	    #ord.SKU := "DB_ASRS".Sts.Infeed_Code;
+	    #ord.Cell := 0;        // chon o luc crane nhan lenh
+	    #ord.Manual := FALSE;
+	    #ord.T_Create := #now;
+	    #ord.T_Start := #now;
+	    "FC_ASRS_Push"(Ord := #ord,
+	                   Ok => #ok);
+	    IF #ok THEN
+	        "DB_ASRS".Sts.Infeed_Pending := TRUE;
+	        #Armed := FALSE;
+	        "DB_ASRS".Scn.Imports_Created := "DB_ASRS".Scn.Imports_Created + 1;
+	    END_IF;
+	END_IF;
+	
+	// ---- Tac nghen tram NHAP ----
+	IF #s0 AND #run AND (#now - #S0Since >= "DB_ASRS".Cfg.T_Congest_In) THEN
+	    "DB_ASRS".Alm_Set.%X3 := TRUE;
+	END_IF;
+	
+END_FUNCTION_BLOCK
+

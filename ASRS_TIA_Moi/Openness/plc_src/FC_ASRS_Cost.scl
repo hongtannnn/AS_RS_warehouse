@@ -1,0 +1,41 @@
+﻿FUNCTION "FC_ASRS_Cost" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  Thoi gian di chuyen tu diem I/O toi o (X va Z chay dong thoi
+//  -> lay MAX, khoang cach Chebyshev) + xac dinh o thuoc vung A
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      Cell : Int;
+   END_VAR
+
+   VAR_OUTPUT 
+      Cost : Real;   // giay (uoc tinh)
+      ZoneA : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      p : Int;
+      s : Int;
+      c : Int;
+      l : Int;
+      dc : Int;
+      dl : Int;
+   END_VAR
+
+
+BEGIN
+	
+	"FC_ASRS_CellXY"(Cell := #Cell,
+	                 FioPos => #p,
+	                 Side => #s,
+	                 Col => #c,
+	                 Lvl => #l);
+	#dc := ABS(#c - "DB_ASRS".Cfg.IO_Col);
+	#dl := ABS(#l - "DB_ASRS".Cfg.IO_Lvl);
+	#Cost := MAX(IN1 := INT_TO_REAL(#dc) * "DB_ASRS".Cfg.T_Col,
+	             IN2 := INT_TO_REAL(#dl) * "DB_ASRS".Cfg.T_Lvl);
+	#ZoneA := #Cost <= "DB_ASRS".Cfg.ZoneA_Cost;
+	
+END_FUNCTION
+

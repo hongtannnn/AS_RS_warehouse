@@ -1,0 +1,155 @@
+﻿DATA_BLOCK "DB_ASRS"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+// =====================================================================
+//  BTL SCADA - Kho tu dong AS/RS
+//  File 2/3 : DB_ASRS - du lieu dung chung (cau hinh, lenh HMI, KPI,
+//             trang thai, hang doi, ban do o chua)
+//  DB_SCADA cu GIU NGUYEN, chuong trinh moi van ghi vao cac bien cua no
+//  (RACK_LEFT/RIGHT, COUNT_*, FILL_PERCENT, Alarms_Word, ...).
+//  Generate file 01 truoc, roi den file nay.
+// =====================================================================
+   VAR 
+      Cfg : Struct   // ---------- CAU HINH (sua duoc tren HMI) ----------
+         Pos_IO : DInt;   // Target Position cua diem nhan/tra hang o bang tai
+         IO_Col : Int;   // Cot quy uoc cua diem I/O (truoc cot 1)
+         IO_Lvl : Int;   // Tang quy uoc cua diem I/O
+         Infeed_Side : Int;   // Cang lay hang o tram NHAP: 0 = Trai, 1 = Phai
+         Outfeed_Side : Int;   // Cang tra hang o tram XUAT: 0 = Trai, 1 = Phai
+         Pitch_X : Real;   // m / 1 cot   (do tren Factory IO)
+         Pitch_Z : Real;   // m / 1 tang  (do tren Factory IO)
+         T_Col : Real;   // s / 1 cot   (dung de chon o)
+         T_Lvl : Real;   // s / 1 tang  (dung de chon o)
+         ZoneA_Cost : Real;   // O co thoi gian toi I/O <= nguong nay la VUNG A
+         Code_Fast : DInt;   // Ma Vision cua hang xuat nhanh (0 = tu hoc ma dau tien)
+         EStop_NC : Bool;   // Nut E-Stop Factory IO la tiep diem thuong dong
+         Use_Selector : Bool;   // TRUE: che do Auto/Manual lay tu cong tac I1.7
+         T_Settle : Time;   // Crane dung yen bao lau thi coi la da toi
+         T_MoveStart : Time;   // Ra lenh ma khong thay Moving -> loi truyen dong
+         T_MoveMax : Time;   // Di chuyen qua lau -> loi vi tri
+         T_Fork : Time;   // Cang khong cham cong tac gioi han -> ket ngam
+         T_Lift : Time;   // Thoi gian nang/ha ban nang
+         T_Emit : Time;   // Do rong xung kich Emitter
+         T_EmitWait : Time;   // Cho Vision thay hang truoc khi kich lai
+         T_InStop : Time;   // Tre dung bang tai nhap sau khi S0 thay hang
+         T_OutRun : Time;   // Bang tai xuat chay them sau khi het hang
+         T_Congest_In : Time;   // Hang nam o tram NHAP qua lau -> tac nghen
+         T_Congest_Out : Time;   // Tram XUAT bi chiem qua lau -> tac nghen
+      END_STRUCT;
+      Strategy_Sel : Int;   // 1 = Ngau nhien, 2 = O gan nhat, 3 = Phan vung ABC
+      Dual_Cycle : Bool;   // TRUE = xen ke NHAP/XUAT (dual command)
+      Scn : Struct   // ---------- KICH BAN THU NGHIEM ----------
+         Enable : Bool;   // Bat kich ban tu dong (gioi han so lenh)
+         Import_Target : Int;   // So lenh NHAP cua kich ban
+         Export_Target : Int;   // So lenh XUAT cua kich ban
+         Export_Start_After : Int;   // Bat dau sinh lenh XUAT sau N lenh nhap
+         Export_Period : Time;   // Chu ky sinh lenh XUAT
+         Pct_Fast : Int;   // % lenh xuat la hang A
+         Seed : DInt;   // Hat giong ngau nhien (lap lai duoc thi nghiem)
+         Imports_Created : Int;
+         Exports_Created : Int;
+      END_STRUCT;
+      Cmd : Struct   // ---------- LENH TU HMI (nut Set bit, PLC tu xoa) ----------
+         Export_Fast : Bool;   // Tao don XUAT hang A
+         Export_Slow : Bool;   // Tao don XUAT hang C
+         Ack : Bool;   // Xac nhan / reset loi
+         Abort_Job : Bool;   // Huy lenh dang loi
+         Reset_KPI : Bool;   // Xoa KPI, bat dau thi nghiem moi
+         Clear_Stock : Bool;   // Xoa ban do kho (khi Factory IO da reset)
+      END_STRUCT;
+      KPI : Struct   // ---------- KPI ----------
+         Jobs_Done : Int;
+         Cycle_Last_s : Real;
+         Cycle_Avg_s : Real;
+         Cycle_Min_s : Real;
+         Cycle_Max_s : Real;
+         Wait_Avg_s : Real;
+         Dist_Per_Job_m : Real;
+         Throughput_h : Real;   // lenh / gio
+         Crane_Util_Pct : Real;
+         Availability_Pct : Real;
+         Runtime_s : Real;
+         Busy_s : Real;
+         Down_s : Real;
+         Alarm_Count : Int;
+         MTTR_s : Real;
+         Stock_Fast : Int;
+         Stock_Slow : Int;
+         Free_Cells : Int;
+         Fill_Left_Pct : Int;
+         Fill_Right_Pct : Int;
+         Fill_ZoneA_Pct : Int;
+         Sum_Cycle_s : Real;
+         Sum_Wait_s : Real;
+      END_STRUCT;
+      Sts : Struct   // ---------- TRANG THAI ----------
+         Now : Time;   // Dong ho he thong (FB_ASRS_Main cap nhat)
+         Running : Bool;
+         Auto : Bool;
+         EStop : Bool;
+         Crane_State : Int;
+         Crane_Fault : Bool;
+         Crane_Carrying : Bool;
+         Cur_Col : Int;
+         Cur_Lvl : Int;
+         Target_Pos : DInt;
+         Last_Kind : Int;
+         Infeed_Code : DInt;   // Ma hang dang o tram nhap
+         Infeed_Pending : Bool;   // Da co lenh NHAP cho kien hang o tram
+         Infeed_Present : Bool;   // S0
+         Outfeed_Busy : Bool;   // Crane dang dat hang len tram xuat
+         Outfeed_Free : Bool;
+         Out_Congest : Bool;
+         Queue_Count : Int;
+         Rnd_Seed : DInt;
+         Full : Bool;
+         Invalid_Code : Bool;
+      END_STRUCT;
+      Alm_Set : Word;   // Bit loi do cac khoi bao (xung)
+      Alm_Latch : Word;   // Bit loi da chot (-> DB_SCADA.Alarms_Word)
+      Job : "UDT_ASRS_Order";   // Lenh crane dang lam
+      Queue : Array[0..19] of "UDT_ASRS_Order";
+      Cells : Array[1..108] of "UDT_ASRS_Cell";   // 1..54 ke trai, 55..108 ke phai
+   END_VAR
+
+
+BEGIN
+   Cfg.Pos_IO := 55;
+   Cfg.IO_Col := 0;
+   Cfg.IO_Lvl := 1;
+   Cfg.Infeed_Side := 0;
+   Cfg.Outfeed_Side := 1;
+   Cfg.Pitch_X := 1.0;
+   Cfg.Pitch_Z := 0.75;
+   Cfg.T_Col := 1.0;
+   Cfg.T_Lvl := 1.0;
+   Cfg.ZoneA_Cost := 4.0;
+   Cfg.Code_Fast := 0;
+   Cfg.EStop_NC := TRUE;
+   Cfg.Use_Selector := FALSE;
+   Cfg.T_Settle := T#500MS;
+   Cfg.T_MoveStart := T#2S;
+   Cfg.T_MoveMax := T#40S;
+   Cfg.T_Fork := T#8S;
+   Cfg.T_Lift := T#1S_500MS;
+   Cfg.T_Emit := T#1S;
+   Cfg.T_EmitWait := T#15S;
+   Cfg.T_InStop := T#0MS;
+   Cfg.T_OutRun := T#6S;
+   Cfg.T_Congest_In := T#2M;
+   Cfg.T_Congest_Out := T#30S;
+   Strategy_Sel := 3;
+   Dual_Cycle := FALSE;
+   Scn.Enable := FALSE;
+   Scn.Import_Target := 60;
+   Scn.Export_Target := 40;
+   Scn.Export_Start_After := 20;
+   Scn.Export_Period := T#20S;
+   Scn.Pct_Fast := 80;
+   Scn.Seed := 12345;
+   Sts.Cur_Lvl := 1;
+   Sts.Rnd_Seed := 12345;
+
+END_DATA_BLOCK
+

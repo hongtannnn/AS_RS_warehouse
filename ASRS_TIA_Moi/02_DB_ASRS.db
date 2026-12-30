@@ -1,0 +1,133 @@
+// =====================================================================
+//  BTL SCADA - Kho tu dong AS/RS
+//  File 2/3 : DB_ASRS - du lieu dung chung (cau hinh, lenh HMI, KPI,
+//             trang thai, hang doi, ban do o chua)
+//  DB_SCADA cu GIU NGUYEN, chuong trinh moi van ghi vao cac bien cua no
+//  (RACK_LEFT/RIGHT, COUNT_*, FILL_PERCENT, Alarms_Word, ...).
+//  Generate file 01 truoc, roi den file nay.
+//  Phan VAR RETAIN: giu lai khi PLC mat dien. Phan VAR: khong giu lai.
+// =====================================================================
+
+DATA_BLOCK "DB_ASRS"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR RETAIN
+      Cfg : Struct   // ---------- CAU HINH (sua duoc tren HMI) ----------
+         Pos_IO : DInt := 55;             // Target Position cua diem nhan/tra hang o bang tai
+         IO_Col : Int := 0;               // Cot quy uoc cua diem I/O (truoc cot 1)
+         IO_Lvl : Int := 1;               // Tang quy uoc cua diem I/O
+         Infeed_Side : Int := 0;          // Cang lay hang o tram NHAP: 0 = Trai, 1 = Phai
+         Outfeed_Side : Int := 1;         // Cang tra hang o tram XUAT: 0 = Trai, 1 = Phai
+         Pitch_X : Real := 1.0;           // m / 1 cot   (do tren Factory IO)
+         Pitch_Z : Real := 0.75;          // m / 1 tang  (do tren Factory IO)
+         T_Col : Real := 1.0;             // s / 1 cot   (dung de chon o)
+         T_Lvl : Real := 1.0;             // s / 1 tang  (dung de chon o)
+         ZoneA_Cost : Real := 4.0;        // O co thoi gian toi I/O <= nguong nay la VUNG A
+         Code_Fast : DInt := 4;           // Ma Vision hang xuat nhanh: 4 = Green raw material (1 = Blue). 0 = tu hoc ma dau tien
+         EStop_NC : Bool := TRUE;         // Nut E-Stop Factory IO la tiep diem thuong dong
+         Use_Selector : Bool := FALSE;    // TRUE: che do Auto/Manual lay tu cong tac I1.7
+         T_Settle : Time := T#500MS;      // Crane dung yen bao lau thi coi la da toi
+         T_MoveStart : Time := T#2S;      // Ra lenh ma khong thay Moving -> loi truyen dong
+         T_MoveMax : Time := T#40S;       // Di chuyen qua lau -> loi vi tri
+         T_Fork : Time := T#8S;           // Cang khong cham cong tac gioi han -> ket ngam
+         T_Lift : Time := T#1500MS;       // Thoi gian nang/ha ban nang
+         T_Emit : Time := T#1S;           // Do rong xung kich Emitter
+         T_EmitWait : Time := T#15S;      // Cho Vision thay hang truoc khi kich lai
+         T_InStop : Time := T#0MS;        // Tre dung bang tai nhap sau khi S0 thay hang
+         T_OutRun : Time := T#6S;         // Bang tai xuat chay them sau khi het hang
+         T_Congest_In : Time := T#120S;   // Hang nam o tram NHAP qua lau -> tac nghen
+         T_Congest_Out : Time := T#30S;   // Tram XUAT bi chiem qua lau -> tac nghen
+      END_STRUCT;
+      Strategy_Sel : Int := 3;            // 1 = Ngau nhien, 2 = O gan nhat, 3 = Phan vung ABC
+      Dual_Cycle : Bool := FALSE;         // TRUE = xen ke NHAP/XUAT (dual command)
+      Scn : Struct   // ---------- KICH BAN THU NGHIEM ----------
+         Enable : Bool := FALSE;          // Bat kich ban tu dong (gioi han so lenh)
+         Import_Target : Int := 60;       // So lenh NHAP cua kich ban
+         Export_Target : Int := 40;       // So lenh XUAT cua kich ban
+         Export_Start_After : Int := 20;  // Bat dau sinh lenh XUAT sau N lenh nhap
+         Export_Period : Time := T#20S;   // Chu ky sinh lenh XUAT
+         Pct_Fast : Int := 80;            // % lenh xuat la hang A
+         Seed : DInt := 12345;            // Hat giong ngau nhien (lap lai duoc thi nghiem)
+         Imports_Created : Int;
+         Exports_Created : Int;
+      END_STRUCT;
+      KPI : Struct   // ---------- KPI ----------
+         Jobs_Done : Int;
+         Cycle_Last_s : Real;
+         Cycle_Avg_s : Real;
+         Cycle_Min_s : Real;
+         Cycle_Max_s : Real;
+         Wait_Avg_s : Real;
+         Dist_Per_Job_m : Real;
+         Throughput_h : Real;             // lenh / gio
+         Crane_Util_Pct : Real;
+         Availability_Pct : Real;
+         Runtime_s : Real;
+         Busy_s : Real;
+         Down_s : Real;
+         Alarm_Count : Int;
+         MTTR_s : Real;
+         Stock_Fast : Int;
+         Stock_Slow : Int;
+         Free_Cells : Int;
+         Fill_Left_Pct : Int;
+         Fill_Right_Pct : Int;
+         Fill_ZoneA_Pct : Int;
+         Sum_Cycle_s : Real;
+         Sum_Wait_s : Real;
+      END_STRUCT;
+      Sts : Struct   // ---------- TRANG THAI ----------
+         Running : Bool;
+         Auto : Bool;
+         EStop : Bool;
+         Crane_State : Int;
+         Crane_Fault : Bool;
+         Crane_Carrying : Bool;
+         Cur_Col : Int;
+         Cur_Lvl : Int := 1;
+         Target_Pos : DInt;
+         Last_Kind : Int;
+         Infeed_Code : DInt;              // Ma hang dang o tram nhap
+         Infeed_Pending : Bool;           // Da co lenh NHAP cho kien hang o tram
+         Infeed_Present : Bool;           // S0
+         Outfeed_Busy : Bool;             // Crane dang dat hang len tram xuat
+         Outfeed_Free : Bool;
+         Out_Congest : Bool;
+         Queue_Count : Int;
+         Rnd_Seed : DInt := 12345;
+         Full : Bool;
+         Invalid_Code : Bool;
+         First_Scan : Bool;               // TRUE dung 1 chu ky sau khi PLC khoi dong
+         Scan_Time : Time;                // Thoi gian 1 chu ky quet
+         Run_En : Bool;                   // Running va khong tam dung
+         Paused : Bool;                   // Dang TAM DUNG
+         Stopping : Bool;                 // Dang dung cuoi chu trinh
+         Reset_Do : Bool;                 // Lenh reset (da giu nut RESET FIO du 2 s)
+         Vis_Fifo : Array[0..3] of DInt;  // Ma Vision cua hang tren bang tai nhap
+         Vis_N : Int;
+         Vis_Prev : DInt;
+         Emit_Wait : Bool;                // Da nha kien, cho Vision nhin thay
+      END_STRUCT;
+      Job : "UDT_ASRS_Order";             // Lenh crane dang lam
+      Queue : Array[0..19] of "UDT_ASRS_Order";
+      Cells : Array[1..108] of "UDT_ASRS_Cell";   // 1..54 ke trai, 55..108 ke phai
+   END_VAR
+   VAR
+      Cmd : Struct   // ---------- LENH TU HMI (nut Set bit, PLC tu xoa) ----------
+         Export_Fast : Bool;              // Tao don XUAT hang A
+         Export_Slow : Bool;              // Tao don XUAT hang C
+         Ack : Bool;                      // Xac nhan / reset loi
+         Abort_Job : Bool;                // Huy lenh dang loi
+         Reset_KPI : Bool;                // Xoa KPI, bat dau thi nghiem moi
+         Clear_Stock : Bool;              // Xoa ban do kho (khi Factory IO da reset)
+         Pause : Bool;                    // Tam dung
+         Resume : Bool;                   // Tiep tuc sau tam dung
+      END_STRUCT;
+      Alm_Set : Word;                     // Bit loi do cac khoi bao (xung)
+      Alm_Latch : Word;                   // Bit loi da chot (-> DB_SCADA.Alarms_Word)
+   END_VAR
+
+
+BEGIN
+
+END_DATA_BLOCK

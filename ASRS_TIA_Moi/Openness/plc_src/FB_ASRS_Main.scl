@@ -1,0 +1,66 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Main : goi trong OB1 (Main)
+// =====================================================================
+   VAR 
+      Mode : "FB_ASRS_Mode";
+      Infeed : "FB_ASRS_Infeed";
+      Orders : "FB_ASRS_Orders";
+      Crane : "FB_ASRS_Crane";
+      Outfeed : "FB_ASRS_Outfeed";
+      KPI : "FB_ASRS_KPI";
+      Alarms : "FB_ASRS_Alarms";
+      Clock {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;   // dong ho he thong (thay TIME_TCK)
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+      v : Int;
+   END_VAR
+
+
+BEGIN
+	
+	// ---- Dong ho ms cho toan chuong trinh (S7-1200 khong co TIME_TCK) ----
+	//  TON dem toi 24 ngay roi tu khoi dong lai
+	#Clock(IN := NOT #Clock.Q,
+	       PT := T#24D);
+	"DB_ASRS".Sts.Now := #Clock.ET;
+	
+	#Mode();
+	#Infeed();
+	#Orders();
+	#Crane();
+	#Outfeed();
+	#KPI();
+	#Alarms();
+	
+	// ---- Ban do kho cho HMI ----
+	//  0 = Trong, 1 = Hang xuat nhanh (A), 2 = Hang xuat cham (C),
+	//  3 = Dang dat cho (nhap/xuat), 9 = Loi/khoa
+	FOR #i := 1 TO 108 DO
+	    CASE "DB_ASRS".Cells[#i].State OF
+	        1:
+	            IF "DB_ASRS".Cells[#i].Cls = 1 THEN
+	                #v := 1;
+	            ELSE
+	                #v := 2;
+	            END_IF;
+	        3, 4:
+	            #v := 3;
+	        9:
+	            #v := 9;
+	        ELSE
+	            #v := 0;
+	    END_CASE;
+	    IF #i <= 54 THEN
+	        "DB_SCADA".RACK_LEFT[#i] := #v;
+	    ELSE
+	        "DB_SCADA".RACK_RIGHT[#i - 54] := #v;
+	    END_IF;
+	END_FOR;
+	
+END_FUNCTION_BLOCK
+

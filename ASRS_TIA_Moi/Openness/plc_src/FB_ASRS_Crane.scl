@@ -1,0 +1,423 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Crane"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Crane : May trang thai stacker crane
+//   0  San sang         20 Di toi diem LAY      21 Cang ra (lay)
+//   22 Nang hang        23 Thu cang (lay)       30 Di toi diem DAT
+//   31 Cho tram xuat    32 Cang ra (dat)        33 Ha hang
+//   34 Thu cang (dat)   40 Hoan thanh           90 LOI
+// =====================================================================
+   VAR 
+      State : Int;
+      LastState : Int := -1;
+      RetryState : Int;
+      StepStart : Time;
+      Elapsed : Time;
+      StillSince : Time;
+      SawMove : Bool;
+      SameTarget : Bool;
+      TgtPos : DInt;
+      TgtCol : Int;
+      TgtLvl : Int;
+      PickPos : DInt;
+      PickSide : Int;
+      DropPos : DInt;
+      DropSide : Int;
+      ForkL : Bool;
+      ForkR : Bool;
+      Lift : Bool;
+      ResetPrev : Bool;
+      FromFault : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      now : Time;
+      entry : Bool;
+      run : Bool;
+      moving : Bool;
+      arrived : Bool;
+      i : Int;
+      idx : Int;
+      want : Int;
+      cell : Int;
+      p : Int;
+      sd : Int;
+      c : Int;
+      l : Int;
+      dist : Real;
+      cyc : Real;
+      wt : Real;
+      n : Real;
+      s1 : String[12];
+      txt : String[50];
+   END_VAR
+
+
+BEGIN
+	
+	#now := "DB_ASRS".Sts.Now;
+	#run := "DB_ASRS".Sts.Running AND NOT "DB_ASRS".Sts.EStop;
+	#moving := "Crane_X" OR "Crane_Z";
+	
+	// ---- Factory IO reset (HMI_RESET): crane ve trang thai ban dau ----
+	IF "DB_SCADA".HMI_RESET AND NOT #ResetPrev THEN
+	    #State := 0;
+	    #ForkL := FALSE;
+	    #ForkR := FALSE;
+	    #Lift := FALSE;
+	    "DB_ASRS".Job.Kind := 0;
+	    "DB_ASRS".Sts.Crane_Carrying := FALSE;
+	    "DB_ASRS".Sts.Outfeed_Busy := FALSE;
+	    "DB_ASRS".Sts.Full := FALSE;
+	    "DB_ASRS".Sts.Cur_Col := "DB_ASRS".Cfg.IO_Col;
+	    "DB_ASRS".Sts.Cur_Lvl := "DB_ASRS".Cfg.IO_Lvl;
+	END_IF;
+	#ResetPrev := "DB_SCADA".HMI_RESET;
+	
+	// ---- Theo doi crane van chay khi he thong tam dung ----
+	IF (#State = 20 OR #State = 30) AND #moving THEN
+	    #SawMove := TRUE;
+	    #StillSince := #now;
+	END_IF;
+	
+	// ---- Quan ly thoi gian buoc ----
+	#entry := FALSE;
+	IF #run OR #State = 90 THEN
+	    #entry := #State <> #LastState;
+	    IF #entry THEN
+	        #StepStart := #now;
+	        #StillSince := #now;
+	        #LastState := #State;
+	    END_IF;
+	    #Elapsed := #now - #StepStart;
+	ELSE
+	    #StepStart := #now - #Elapsed;        // tam dung: dong bang dong ho buoc
+	END_IF;
+	
+	IF #run OR #State = 90 THEN
+	    
+	    // ---- Kiem tra di chuyen (buoc 20 va 30) ----
+	    #arrived := FALSE;
+	    IF #State = 20 OR #State = 30 THEN
+	        IF #entry THEN
+	            IF #State = 20 THEN
+	                #TgtPos := #PickPos;
+	            ELSE
+	                #TgtPos := #DropPos;
+	            END_IF;
+	            IF #TgtPos = "DB_ASRS".Cfg.Pos_IO THEN
+	                #TgtCol := "DB_ASRS".Cfg.IO_Col;
+	                #TgtLvl := "DB_ASRS".Cfg.IO_Lvl;
+	            ELSE
+	                "FC_ASRS_CellXY"(Cell := DINT_TO_INT(#TgtPos),
+	                                 FioPos => #p,
+	                                 Side => #sd,
+	                                 Col => #TgtCol,
+	                                 Lvl => #TgtLvl);
+	            END_IF;
+	            #SameTarget := (#TgtCol = "DB_ASRS".Sts.Cur_Col) AND (#TgtLvl = "DB_ASRS".Sts.Cur_Lvl);
+	            #SawMove := #FromFault;   // thu lai sau loi: crane co the da toi noi
+	            #FromFault := FALSE;
+	            "Crane_Position" := #TgtPos;
+	            "DB_ASRS".Sts.Target_Pos := #TgtPos;
+	        END_IF;
+	        IF #moving THEN
+	            #SawMove := TRUE;
+	            #StillSince := #now;
+	        END_IF;
+	        #arrived := (#SawMove OR #SameTarget) AND NOT #moving
+	        AND (#now - #StillSince >= "DB_ASRS".Cfg.T_Settle);
+	        IF #arrived THEN
+	            // cong quang duong thuc te (moi truc chay quang duong rieng)
+	            #dist := INT_TO_REAL(ABS(#TgtCol - "DB_ASRS".Sts.Cur_Col)) * "DB_ASRS".Cfg.Pitch_X
+	            + INT_TO_REAL(ABS(#TgtLvl - "DB_ASRS".Sts.Cur_Lvl)) * "DB_ASRS".Cfg.Pitch_Z;
+	            "DB_SCADA".Total_Distance := "DB_SCADA".Total_Distance + #dist;
+	            "DB_ASRS".Sts.Cur_Col := #TgtCol;
+	            "DB_ASRS".Sts.Cur_Lvl := #TgtLvl;
+	        ELSIF NOT #SawMove AND NOT #SameTarget AND #Elapsed >= "DB_ASRS".Cfg.T_MoveStart THEN
+	            "DB_ASRS".Alm_Set.%X1 := TRUE;      // LOI TRUYEN DONG: ra lenh ma khong chay
+	            #RetryState := #State;
+	            #State := 90;
+	        ELSIF #Elapsed >= "DB_ASRS".Cfg.T_MoveMax THEN
+	            "DB_ASRS".Alm_Set.%X2 := TRUE;      // LOI VI TRI: khong dung dung cho
+	            #RetryState := #State;
+	            #State := 90;
+	        END_IF;
+	    END_IF;
+	    
+	    CASE #State OF
+	        0:  // ================= SAN SANG: chon lenh =================
+	            #ForkL := FALSE;
+	            #ForkR := FALSE;
+	            #idx := -1;
+	            // Dual command: uu tien lenh khac loai voi lenh vua lam
+	            IF "DB_ASRS".Dual_Cycle THEN
+	                IF "DB_ASRS".Sts.Last_Kind = 1 THEN
+	                    #want := 2;
+	                ELSE
+	                    #want := 1;
+	                END_IF;
+	                FOR #i := 0 TO 19 DO
+	                    IF #idx < 0 AND #i < "DB_ASRS".Sts.Queue_Count THEN
+	                        IF "DB_ASRS".Queue[#i].Kind = #want
+	                            AND ((#want = 2) OR "DB_ASRS".Sts.Infeed_Present) THEN
+	                            #idx := #i;
+	                        END_IF;
+	                    END_IF;
+	                END_FOR;
+	            END_IF;
+	            // FIFO: lenh dau tien thuc hien duoc
+	            FOR #i := 0 TO 19 DO
+	                IF #idx < 0 AND #i < "DB_ASRS".Sts.Queue_Count THEN
+	                    IF "DB_ASRS".Queue[#i].Kind = 2
+	                        OR ("DB_ASRS".Queue[#i].Kind = 1 AND "DB_ASRS".Sts.Infeed_Present) THEN
+	                        #idx := #i;
+	                    END_IF;
+	                END_IF;
+	            END_FOR;
+	            
+	            IF #idx >= 0 THEN
+	                // Lenh NHAP chua co o -> chon o theo chien luoc
+	                IF "DB_ASRS".Queue[#idx].Kind = 1 AND "DB_ASRS".Queue[#idx].Cell = 0 THEN
+	                    "FC_ASRS_Allocate"(Kind := 1,
+	                                       Cls := "DB_ASRS".Queue[#idx].Cls,
+	                                       Cell => #cell);
+	                    IF #cell = 0 THEN
+	                        "DB_ASRS".Sts.Full := TRUE;     // KHO DAY
+	                        #idx := -1;
+	                    ELSE
+	                        "DB_ASRS".Sts.Full := FALSE;
+	                        "DB_ASRS".Cells[#cell].State := 3;
+	                        "DB_ASRS".Queue[#idx].Cell := #cell;
+	                    END_IF;
+	                END_IF;
+	            END_IF;
+	            
+	            IF #idx >= 0 THEN
+	                "DB_ASRS".Job := "DB_ASRS".Queue[#idx];
+	                "FC_ASRS_Remove"(Idx := #idx);
+	                "DB_ASRS".Job.T_Start := #now;
+	                "FC_ASRS_CellXY"(Cell := "DB_ASRS".Job.Cell,
+	                                 FioPos => #p,
+	                                 Side => #sd,
+	                                 Col => #c,
+	                                 Lvl => #l);
+	                IF "DB_ASRS".Job.Kind = 1 THEN
+	                    #PickPos := "DB_ASRS".Cfg.Pos_IO;
+	                    #PickSide := "DB_ASRS".Cfg.Infeed_Side;
+	                    #DropPos := INT_TO_DINT(#p);
+	                    #DropSide := #sd;
+	                ELSE
+	                    #PickPos := INT_TO_DINT(#p);
+	                    #PickSide := #sd;
+	                    #DropPos := "DB_ASRS".Cfg.Pos_IO;
+	                    #DropSide := "DB_ASRS".Cfg.Outfeed_Side;
+	                END_IF;
+	                #State := 20;
+	            END_IF;
+	            
+	        20: // ================= DI TOI DIEM LAY =================
+	            IF #arrived THEN
+	                #State := 21;
+	            END_IF;
+	            
+	        21: // ================= CANG RA (lay) =================
+	            #ForkL := #PickSide = 0;
+	            #ForkR := #PickSide = 1;
+	            IF (#PickSide = 0 AND "Crane_Left_Limit") OR (#PickSide = 1 AND "Crane_Right_Limit") THEN
+	                #State := 22;
+	            ELSIF #Elapsed >= "DB_ASRS".Cfg.T_Fork THEN
+	                "DB_ASRS".Alm_Set.%X0 := TRUE;      // KET NGAM GAP
+	                #RetryState := 21;
+	                #State := 90;
+	            END_IF;
+	            
+	        22: // ================= NANG HANG =================
+	            #Lift := TRUE;
+	            IF #Elapsed >= "DB_ASRS".Cfg.T_Lift THEN
+	                #State := 23;
+	            END_IF;
+	            
+	        23: // ================= THU CANG (lay) =================
+	            #ForkL := FALSE;
+	            #ForkR := FALSE;
+	            IF "Crane_Middle_Limit" AND #Elapsed >= T#300MS THEN
+	                "DB_ASRS".Sts.Crane_Carrying := TRUE;
+	                IF "DB_ASRS".Job.Kind = 1 THEN
+	                    "DB_ASRS".Sts.Infeed_Pending := FALSE;           // tram nhap da trong
+	                ELSE
+	                    "DB_ASRS".Cells["DB_ASRS".Job.Cell].State := 0;  // o da duoc lay hang
+	                END_IF;
+	                #State := 30;
+	            ELSIF #Elapsed >= "DB_ASRS".Cfg.T_Fork THEN
+	                "DB_ASRS".Alm_Set.%X0 := TRUE;
+	                #RetryState := 23;
+	                #State := 90;
+	            END_IF;
+	            
+	        30: // ================= DI TOI DIEM DAT =================
+	            IF #arrived THEN
+	                IF "DB_ASRS".Job.Kind = 2 THEN
+	                    #State := 31;
+	                ELSE
+	                    #State := 32;
+	                END_IF;
+	            END_IF;
+	            
+	        31: // ================= CHO TRAM XUAT TRONG =================
+	            IF NOT "Diffuse_Sensor_1" AND NOT "DB_ASRS".Sts.Out_Congest THEN
+	                "DB_ASRS".Sts.Outfeed_Busy := TRUE;
+	                #State := 32;
+	            ELSIF #Elapsed >= "DB_ASRS".Cfg.T_Congest_Out THEN
+	                "DB_ASRS".Alm_Set.%X3 := TRUE;      // TAC NGHEN tram xuat
+	            END_IF;
+	            
+	        32: // ================= CANG RA (dat) =================
+	            #ForkL := #DropSide = 0;
+	            #ForkR := #DropSide = 1;
+	            IF (#DropSide = 0 AND "Crane_Left_Limit") OR (#DropSide = 1 AND "Crane_Right_Limit") THEN
+	                #State := 33;
+	            ELSIF #Elapsed >= "DB_ASRS".Cfg.T_Fork THEN
+	                "DB_ASRS".Alm_Set.%X0 := TRUE;
+	                #RetryState := 32;
+	                #State := 90;
+	            END_IF;
+	            
+	        33: // ================= HA HANG =================
+	            #Lift := FALSE;
+	            IF #Elapsed >= "DB_ASRS".Cfg.T_Lift THEN
+	                #State := 34;
+	            END_IF;
+	            
+	        34: // ================= THU CANG (dat) =================
+	            #ForkL := FALSE;
+	            #ForkR := FALSE;
+	            IF "Crane_Middle_Limit" AND #Elapsed >= T#300MS THEN
+	                #State := 40;
+	            ELSIF #Elapsed >= "DB_ASRS".Cfg.T_Fork THEN
+	                "DB_ASRS".Alm_Set.%X0 := TRUE;
+	                #RetryState := 34;
+	                #State := 90;
+	            END_IF;
+	            
+	        40: // ================= HOAN THANH: cap nhat kho + KPI =================
+	            "DB_ASRS".Sts.Crane_Carrying := FALSE;
+	            "DB_ASRS".Sts.Outfeed_Busy := FALSE;
+	            #cell := "DB_ASRS".Job.Cell;
+	            IF "DB_ASRS".Job.Kind = 1 THEN
+	                "DB_ASRS".Cells[#cell].State := 1;
+	                "DB_ASRS".Cells[#cell].Cls := "DB_ASRS".Job.Cls;
+	                "DB_ASRS".Cells[#cell].SKU := "DB_ASRS".Job.SKU;
+	                "DB_ASRS".Cells[#cell].T_In := #now;
+	                "DB_SCADA".COUNT_IMPORT := "DB_SCADA".COUNT_IMPORT + 1;
+	            ELSE
+	                "DB_ASRS".Cells[#cell].Cls := 0;
+	                "DB_ASRS".Cells[#cell].SKU := 0;
+	                "DB_SCADA".COUNT_EXPORT := "DB_SCADA".COUNT_EXPORT + 1;
+	            END_IF;
+	            // KPI theo lenh
+	            "DB_SCADA".Cycle_Time := #now - "DB_ASRS".Job.T_Start;
+	            #cyc := DINT_TO_REAL(TIME_TO_DINT(#now - "DB_ASRS".Job.T_Start)) / 1000.0;
+	            #wt := DINT_TO_REAL(TIME_TO_DINT("DB_ASRS".Job.T_Start - "DB_ASRS".Job.T_Create)) / 1000.0;
+	            "DB_ASRS".KPI.Jobs_Done := "DB_ASRS".KPI.Jobs_Done + 1;
+	            "DB_ASRS".KPI.Cycle_Last_s := #cyc;
+	            "DB_ASRS".KPI.Sum_Cycle_s := "DB_ASRS".KPI.Sum_Cycle_s + #cyc;
+	            "DB_ASRS".KPI.Sum_Wait_s := "DB_ASRS".KPI.Sum_Wait_s + #wt;
+	            #n := INT_TO_REAL("DB_ASRS".KPI.Jobs_Done);
+	            "DB_ASRS".KPI.Cycle_Avg_s := "DB_ASRS".KPI.Sum_Cycle_s / #n;
+	            "DB_ASRS".KPI.Wait_Avg_s := "DB_ASRS".KPI.Sum_Wait_s / #n;
+	            IF "DB_ASRS".KPI.Jobs_Done = 1 OR #cyc < "DB_ASRS".KPI.Cycle_Min_s THEN
+	                "DB_ASRS".KPI.Cycle_Min_s := #cyc;
+	            END_IF;
+	            IF #cyc > "DB_ASRS".KPI.Cycle_Max_s THEN
+	                "DB_ASRS".KPI.Cycle_Max_s := #cyc;
+	            END_IF;
+	            "DB_ASRS".KPI.Dist_Per_Job_m := "DB_SCADA".Total_Distance / #n;
+	            "DB_ASRS".Sts.Last_Kind := "DB_ASRS".Job.Kind;
+	            "DB_ASRS".Job.Kind := 0;
+	            #State := 0;
+	            
+	        90: // ================= LOI =================
+	            #ForkL := FALSE;
+	            #ForkR := FALSE;
+	            IF "DB_ASRS".Cmd.Abort_Job THEN
+	                // Huy lenh: tra lai trang thai o
+	                #cell := "DB_ASRS".Job.Cell;
+	                IF #cell >= 1 AND #cell <= 108 THEN
+	                    IF "DB_ASRS".Job.Kind = 1 THEN
+	                        IF "DB_ASRS".Sts.Crane_Carrying THEN
+	                            "DB_ASRS".Cells[#cell].State := 9;   // hang tren cang -> khoa o, kiem tra tay
+	                        ELSE
+	                            "DB_ASRS".Cells[#cell].State := 0;
+	                            "DB_ASRS".Sts.Infeed_Pending := FALSE;
+	                        END_IF;
+	                    ELSIF "DB_ASRS".Job.Kind = 2 AND NOT "DB_ASRS".Sts.Crane_Carrying THEN
+	                        "DB_ASRS".Cells[#cell].State := 1;
+	                    END_IF;
+	                END_IF;
+	                #Lift := FALSE;
+	                "DB_ASRS".Sts.Crane_Carrying := FALSE;
+	                "DB_ASRS".Sts.Outfeed_Busy := FALSE;
+	                "DB_ASRS".Job.Kind := 0;
+	                #FromFault := FALSE;
+	                #State := 0;
+	            ELSIF "DB_ASRS".Cmd.Ack THEN
+	                #State := #RetryState;        // thu lai buoc bi loi
+	                #FromFault := TRUE;
+	            END_IF;
+	            
+	        ELSE
+	            #State := 0;
+	    END_CASE;
+	END_IF;
+	
+	// ---- Xuat ra Factory IO ----
+	"Crane_Left" := #ForkL;
+	"Crane_Right" := #ForkR;
+	"Crane_Lift" := #Lift;
+	
+	// ---- Trang thai cho HMI ----
+	"DB_ASRS".Sts.Crane_State := #State;
+	"DB_ASRS".Sts.Crane_Fault := #State = 90;
+	"DB_SCADA".Crane_Left := #ForkL;
+	"DB_SCADA".Crane_Right := #ForkR;
+	
+	IF "DB_ASRS".Job.Kind = 0 THEN
+	    IF #State = 90 THEN
+	        #txt := 'LOI - cho xac nhan';
+	    ELSE
+	        #txt := 'San sang';
+	    END_IF;
+	ELSE
+	    "FC_ASRS_CellXY"(Cell := "DB_ASRS".Job.Cell,
+	                     FioPos => #p,
+	                     Side => #sd,
+	                     Col => #c,
+	                     Lvl => #l);
+	    "FC_ASRS_IntStr"(N := INT_TO_DINT(#p),
+	                     S => #s1);
+	    IF "DB_ASRS".Job.Kind = 1 THEN
+	        #txt := 'NHAP -> ';
+	    ELSE
+	        #txt := 'XUAT <- ';
+	    END_IF;
+	    IF #sd = 0 THEN
+	        #txt := CONCAT(IN1 := #txt, IN2 := 'Trai o ');
+	    ELSE
+	        #txt := CONCAT(IN1 := #txt, IN2 := 'Phai o ');
+	    END_IF;
+	    #txt := CONCAT(IN1 := #txt, IN2 := #s1);
+	    IF "DB_ASRS".Job.Cls = 1 THEN
+	        #txt := CONCAT(IN1 := #txt, IN2 := ' (A)');
+	    ELSE
+	        #txt := CONCAT(IN1 := #txt, IN2 := ' (C)');
+	    END_IF;
+	    IF #State = 90 THEN
+	        #txt := CONCAT(IN1 := #txt, IN2 := ' - LOI');
+	    END_IF;
+	END_IF;
+	"DB_SCADA".Current_Task := #txt;
+	
+END_FUNCTION_BLOCK
+

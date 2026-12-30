@@ -1,0 +1,34 @@
+DATA_BLOCK "DB_SCADA"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR RETAIN
+      COUNT_IMPORT : Int;
+      COUNT_EXPORT : Int;
+      Total_Distance : Real;
+      Cycle_Time : Time;
+      Mode_Auto_Manual : Bool;
+   END_VAR
+   VAR
+      HMI_START : Bool;
+      HMI_STOP : Bool;
+      HMI_RESET : Bool;
+      RACK_LEFT : Array[1..54] of Int;
+      RACK_RIGHT : Array[1..54] of Int;
+      FILL_PERCENT : Int;
+      Alarms_Word : Word;
+      Axis_X_Actual : Real;
+      Axis_Z_Actual : Real;
+      Crane_Left : Bool;
+      Crane_Right : Bool;
+      Queue_Status : String[50];
+      Manual_Rack_Select : Bool;
+      Manual_Cell_Index : Int;
+      Manual_Store_Cmd : Bool;
+      Current_Task : String[50];
+   END_VAR
+
+
+BEGIN
+
+END_DATA_BLOCK
+

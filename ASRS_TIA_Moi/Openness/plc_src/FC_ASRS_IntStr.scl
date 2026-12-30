@@ -1,0 +1,59 @@
+﻿FUNCTION "FC_ASRS_IntStr" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  BTL SCADA - Kho tu dong AS/RS (Factory IO + S7-1200)
+//  File 3/3 : Cac khoi chuong trinh (SCL)
+//  Generate SAU file 01 (UDT) va 02 (DB_ASRS).
+//  Sau khi generate: goi "FB_ASRS_Main" trong OB1 (Main), tao instance DB.
+//
+//  Ban do I/O (driver S7-PLCSIM cua Factory IO):
+//   I0.3 Moving-X   I0.4 Moving-Z   I0.5 Cang trai   I0.6 Cang phai   I0.7 Cang giua
+//   I1.1 S0 tram nhap  I1.2 S1 tram xuat  I1.3 S2  I1.4 S3  I1.5 E-Stop  I1.7 Selector
+//   ID30 Vision      Q0.3 Lift  Q0.4 Cang trai  Q0.5 Cang phai
+//   Q0.6 Loading Conv 0  Q0.7 Loading Conv 1  Q1.0 Roller 0  Q1.1 Roller 3
+//   Q1.2 Emitter  Q1.3 Remover  Q1.4 Den canh bao  QD30 "Crane_Position"
+//
+//  Alarms_Word (DB_SCADA):
+//   bit0 Ket ngam gap   bit1 Loi truyen dong   bit2 Loi vi tri
+//   bit3 Tac nghen tram I/O   bit4 Xung dot nhiem vu   bit5 Kho day
+//   bit6 Dung khan cap   bit7 Ma hang khong hop le
+// =====================================================================
+// ---------------------------------------------------------------------
+//  So nguyen -> chuoi (dung cho Queue_Status / Current_Task)
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      N : DInt;
+   END_VAR
+
+   VAR_OUTPUT 
+      S : String;
+   END_VAR
+
+   VAR_TEMP 
+      v : DInt;
+      d : DInt;
+      neg : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	#S := '';
+	#v := #N;
+	#neg := #v < 0;
+	IF #neg THEN
+	    #v := - #v;
+	END_IF;
+	REPEAT
+	    #d := #v MOD 10;
+	    #S := CONCAT(IN1 := MID(IN := '0123456789', L := 1, P := DINT_TO_INT(#d) + 1), IN2 := #S);
+	    #v := #v / 10;
+	UNTIL #v = 0
+	END_REPEAT;
+	IF #neg THEN
+	    #S := CONCAT(IN1 := '-', IN2 := #S);
+	END_IF;
+	
+END_FUNCTION
+

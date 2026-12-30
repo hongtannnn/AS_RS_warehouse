@@ -1,0 +1,62 @@
+﻿FUNCTION_BLOCK "FB_ASRS_Outfeed"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_Outfeed : Bang tai ra, Remover, tac nghen tram xuat
+// =====================================================================
+   VAR 
+      LastSeen : Time;
+      BlockSince : Time;
+      Blocked : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      now : Time;
+      s1 : Bool;
+      s2 : Bool;
+      s3 : Bool;
+      anyPart : Bool;
+      runOn : Bool;
+      cmdRun : Bool;
+      run : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	#now := "DB_ASRS".Sts.Now;
+	#run := "DB_ASRS".Sts.Running AND NOT "DB_ASRS".Sts.EStop;
+	#s1 := "Diffuse_Sensor_1";
+	#s2 := "Diffuse_Sensor_2";
+	#s3 := "Diffuse_Sensor_3";
+	#anyPart := #s1 OR #s2 OR #s3;
+	IF #anyPart THEN
+	    #LastSeen := #now;
+	END_IF;
+	#runOn := (#now - #LastSeen) < "DB_ASRS".Cfg.T_OutRun;
+	
+	// Khong chay bang tai khi crane dang dat hang len tram xuat
+	#cmdRun := #run AND NOT "DB_ASRS".Sts.Outfeed_Busy AND (#anyPart OR #runOn);
+	"Loading_Conveyor_1" := #cmdRun;      // Loading Conveyor 1
+	"Roller_Conveyor_3" := #cmdRun;      // Roller Conveyor 3
+	"Remover" := #run;         // Remover
+	"DB_ASRS".Sts.Outfeed_Free := NOT #s1;
+	
+	// Tac nghen: cam bien bi che lien tuc trong khi bang tai dang chay
+	IF #cmdRun AND (#s1 OR #s2 OR #s3) THEN
+	    IF NOT #Blocked THEN
+	        #Blocked := TRUE;
+	        #BlockSince := #now;
+	    END_IF;
+	ELSE
+	    #Blocked := FALSE;
+	END_IF;
+	IF #Blocked AND (#now - #BlockSince >= "DB_ASRS".Cfg.T_Congest_Out) THEN
+	    "DB_ASRS".Sts.Out_Congest := TRUE;
+	    "DB_ASRS".Alm_Set.%X3 := TRUE;
+	ELSE
+	    "DB_ASRS".Sts.Out_Congest := FALSE;
+	END_IF;
+	
+END_FUNCTION_BLOCK
+

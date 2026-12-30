@@ -1,0 +1,148 @@
+﻿FUNCTION_BLOCK "FB_ASRS_KPI"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// =====================================================================
+//  FB_ASRS_KPI : Thoi gian chay, muc su dung, muc day kho
+// =====================================================================
+   VAR 
+      PrevTime : Time;
+      PrevLatch : Word;
+   END_VAR
+
+   VAR_TEMP 
+      now : Time;
+      dts : Real;
+      i : Int;
+      nFast : Int;
+      nSlow : Int;
+      nFree : Int;
+      nOcc : Int;
+      nLeft : Int;
+      nRight : Int;
+      nA : Int;
+      nAOcc : Int;
+      occ : Bool;
+      c : Real;
+      z : Bool;
+      newBits : Word;
+   END_VAR
+
+
+BEGIN
+	
+	#now := "DB_ASRS".Sts.Now;
+	#dts := DINT_TO_REAL(TIME_TO_DINT(#now - #PrevTime)) / 1000.0;
+	#PrevTime := #now;
+	IF #dts < 0.0 OR #dts > 5.0 THEN
+	    #dts := 0.0;
+	END_IF;
+	
+	// ---- Reset KPI (bat dau thi nghiem moi) ----
+	IF "DB_ASRS".Cmd.Reset_KPI THEN
+	    "DB_ASRS".Cmd.Reset_KPI := FALSE;
+	    "DB_ASRS".KPI.Jobs_Done := 0;
+	    "DB_ASRS".KPI.Cycle_Last_s := 0.0;
+	    "DB_ASRS".KPI.Cycle_Avg_s := 0.0;
+	    "DB_ASRS".KPI.Cycle_Min_s := 0.0;
+	    "DB_ASRS".KPI.Cycle_Max_s := 0.0;
+	    "DB_ASRS".KPI.Wait_Avg_s := 0.0;
+	    "DB_ASRS".KPI.Dist_Per_Job_m := 0.0;
+	    "DB_ASRS".KPI.Throughput_h := 0.0;
+	    "DB_ASRS".KPI.Runtime_s := 0.0;
+	    "DB_ASRS".KPI.Busy_s := 0.0;
+	    "DB_ASRS".KPI.Down_s := 0.0;
+	    "DB_ASRS".KPI.Alarm_Count := 0;
+	    "DB_ASRS".KPI.MTTR_s := 0.0;
+	    "DB_ASRS".KPI.Sum_Cycle_s := 0.0;
+	    "DB_ASRS".KPI.Sum_Wait_s := 0.0;
+	    "DB_SCADA".COUNT_IMPORT := 0;
+	    "DB_SCADA".COUNT_EXPORT := 0;
+	    "DB_SCADA".Total_Distance := 0.0;
+	    "DB_SCADA".Cycle_Time := T#0MS;
+	    "DB_ASRS".Scn.Imports_Created := 0;
+	    "DB_ASRS".Scn.Exports_Created := 0;
+	    "DB_ASRS".Sts.Rnd_Seed := "DB_ASRS".Scn.Seed;
+	END_IF;
+	
+	// ---- Thoi gian chay / ban / dung do loi ----
+	IF "DB_ASRS".Sts.Running THEN
+	    "DB_ASRS".KPI.Runtime_s := "DB_ASRS".KPI.Runtime_s + #dts;
+	    IF "DB_ASRS".Sts.Crane_State <> 0 AND "DB_ASRS".Sts.Crane_State <> 90 THEN
+	        "DB_ASRS".KPI.Busy_s := "DB_ASRS".KPI.Busy_s + #dts;
+	    END_IF;
+	END_IF;
+	IF ("DB_ASRS".Sts.Running AND "DB_ASRS".Sts.Crane_Fault) OR "DB_ASRS".Sts.EStop THEN
+	    "DB_ASRS".KPI.Down_s := "DB_ASRS".KPI.Down_s + #dts;
+	END_IF;
+	
+	// ---- Dem so lan bao loi (bit 0..3, 6) ----
+	#newBits := "DB_ASRS".Alm_Latch AND NOT #PrevLatch AND WORD#16#004F;
+	IF #newBits <> WORD#16#0 THEN
+	    "DB_ASRS".KPI.Alarm_Count := "DB_ASRS".KPI.Alarm_Count + 1;
+	END_IF;
+	#PrevLatch := "DB_ASRS".Alm_Latch;
+	
+	IF "DB_ASRS".KPI.Runtime_s > 1.0 THEN
+	    "DB_ASRS".KPI.Throughput_h := INT_TO_REAL("DB_ASRS".KPI.Jobs_Done) * 3600.0 / "DB_ASRS".KPI.Runtime_s;
+	    "DB_ASRS".KPI.Crane_Util_Pct := "DB_ASRS".KPI.Busy_s * 100.0 / "DB_ASRS".KPI.Runtime_s;
+	    "DB_ASRS".KPI.Availability_Pct := ("DB_ASRS".KPI.Runtime_s - "DB_ASRS".KPI.Down_s) * 100.0 / "DB_ASRS".KPI.Runtime_s;
+	    IF "DB_ASRS".KPI.Availability_Pct < 0.0 THEN
+	        "DB_ASRS".KPI.Availability_Pct := 0.0;
+	    END_IF;
+	END_IF;
+	IF "DB_ASRS".KPI.Alarm_Count > 0 THEN
+	    "DB_ASRS".KPI.MTTR_s := "DB_ASRS".KPI.Down_s / INT_TO_REAL("DB_ASRS".KPI.Alarm_Count);
+	END_IF;
+	
+	// ---- Thong ke o chua ----
+	#nFast := 0;
+	#nSlow := 0;
+	#nFree := 0;
+	#nOcc := 0;
+	#nLeft := 0;
+	#nRight := 0;
+	#nA := 0;
+	#nAOcc := 0;
+	FOR #i := 1 TO 108 DO
+	    #occ := "DB_ASRS".Cells[#i].State = 1 OR "DB_ASRS".Cells[#i].State = 4;
+	    IF "DB_ASRS".Cells[#i].State = 0 THEN
+	        #nFree := #nFree + 1;
+	    END_IF;
+	    IF #occ THEN
+	        #nOcc := #nOcc + 1;
+	        IF "DB_ASRS".Cells[#i].Cls = 1 THEN
+	            #nFast := #nFast + 1;
+	        ELSE
+	            #nSlow := #nSlow + 1;
+	        END_IF;
+	        IF #i <= 54 THEN
+	            #nLeft := #nLeft + 1;
+	        ELSE
+	            #nRight := #nRight + 1;
+	        END_IF;
+	    END_IF;
+	    "FC_ASRS_Cost"(Cell := #i,
+	                   Cost => #c,
+	                   ZoneA => #z);
+	    IF #z THEN
+	        #nA := #nA + 1;
+	        IF #occ THEN
+	            #nAOcc := #nAOcc + 1;
+	        END_IF;
+	    END_IF;
+	END_FOR;
+	"DB_ASRS".KPI.Stock_Fast := #nFast;
+	"DB_ASRS".KPI.Stock_Slow := #nSlow;
+	"DB_ASRS".KPI.Free_Cells := #nFree;
+	"DB_ASRS".KPI.Fill_Left_Pct := #nLeft * 100 / 54;
+	"DB_ASRS".KPI.Fill_Right_Pct := #nRight * 100 / 54;
+	IF #nA > 0 THEN
+	    "DB_ASRS".KPI.Fill_ZoneA_Pct := #nAOcc * 100 / #nA;
+	END_IF;
+	"DB_SCADA".FILL_PERCENT := #nOcc * 100 / 108;
+	IF #nFree > 0 THEN
+	    "DB_ASRS".Sts.Full := FALSE;
+	END_IF;
+	
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,47 @@
+﻿FUNCTION "FC_ASRS_NewExport" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  Tao lenh XUAT cho 1 loai hang (chon o + dat cho + dua vao hang doi)
+// ---------------------------------------------------------------------
+   VAR_INPUT 
+      Cls : Int;
+      Manual : Bool;
+   END_VAR
+
+   VAR_OUTPUT 
+      Ok : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      cell : Int;
+      ord : "UDT_ASRS_Order";
+      pushed : Bool;
+   END_VAR
+
+
+BEGIN
+	
+	#Ok := FALSE;
+	"FC_ASRS_Allocate"(Kind := 2,
+	                   Cls := #Cls,
+	                   Cell => #cell);
+	IF #cell = 0 THEN
+	    RETURN;
+	END_IF;
+	#ord.Kind := 2;
+	#ord.Cls := #Cls;
+	#ord.SKU := "DB_ASRS".Cells[#cell].SKU;
+	#ord.Cell := #cell;
+	#ord.Manual := #Manual;
+	#ord.T_Create := "DB_ASRS".Sts.Now;
+	#ord.T_Start := #ord.T_Create;
+	"FC_ASRS_Push"(Ord := #ord,
+	               Ok => #pushed);
+	IF #pushed THEN
+	    "DB_ASRS".Cells[#cell].State := 4;   // dat cho xuat
+	    #Ok := TRUE;
+	END_IF;
+	
+END_FUNCTION
+

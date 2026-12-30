@@ -1,0 +1,21 @@
+﻿FUNCTION "FC_ASRS_Rnd" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// ---------------------------------------------------------------------
+//  So ngau nhien 0..1 (LCG, lap lai duoc khi cung Seed)
+// ---------------------------------------------------------------------
+   VAR_OUTPUT 
+      R : Real;
+   END_VAR
+
+
+BEGIN
+	
+	IF "DB_ASRS".Sts.Rnd_Seed < 0 OR "DB_ASRS".Sts.Rnd_Seed > 65536 THEN
+	    "DB_ASRS".Sts.Rnd_Seed := 12345;
+	END_IF;
+	"DB_ASRS".Sts.Rnd_Seed := ("DB_ASRS".Sts.Rnd_Seed * 75 + 74) MOD 65537;
+	#R := DINT_TO_REAL("DB_ASRS".Sts.Rnd_Seed) / 65537.0;
+	
+END_FUNCTION
+

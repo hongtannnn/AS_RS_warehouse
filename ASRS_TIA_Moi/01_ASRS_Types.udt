@@ -1,0 +1,31 @@
+// =====================================================================
+//  BTL SCADA - Kho tu dong AS/RS (Factory IO + S7-1200)
+//  File 1/3 : Kieu du lieu (PLC data types)
+//  Import: Program blocks > External source files > Add new external file
+//          > chon file nay > chuot phai > Generate blocks from source
+// =====================================================================
+
+TYPE "UDT_ASRS_Cell"
+VERSION : 0.1
+   STRUCT
+      State : Int;    // 0 = Trong, 1 = Co hang, 3 = Dat cho (nhap), 4 = Dat cho (xuat), 9 = Loi/khoa
+      Cls : Int;      // 1 = Hang xuat nhanh (A), 2 = Hang xuat cham (C)
+      SKU : DInt;     // Ma hang doc tu Vision Sensor
+      T_In : Time;    // Thoi diem nhap kho (TIME_TCK)
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "UDT_ASRS_Order"
+VERSION : 0.1
+   STRUCT
+      Kind : Int;       // 1 = NHAP, 2 = XUAT
+      Cls : Int;        // 1 = A (nhanh), 2 = C (cham)
+      SKU : DInt;       // Ma hang
+      Cell : Int;       // 1..54 = ke trai, 55..108 = ke phai, 0 = chua cap o
+      Manual : Bool;    // TRUE = lenh tay tu HMI
+      T_Create : Time;  // Thoi diem tao lenh
+      T_Start : Time;   // Thoi diem crane bat dau thuc hien
+   END_STRUCT;
+
+END_TYPE
